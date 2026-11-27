@@ -42,6 +42,10 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
     private static final double ATTACK_REACH = 3.0;
     /** true selama mace dipegang dari makro J: pukul otomatis tiap ada target yang bisa dipukul. */
     private static boolean autoActive = false;
+    /** Jeda antar pukulan auto-hit mace: 20 tick = 1 detik. */
+    private static final int AUTO_HIT_COOLDOWN_TICKS = 20;
+    private static int autoCooldown = 0;
+    private static KeyBinding spearKey;
     private static boolean releaseJumpNextTick = false;
 
     /** DEBUG sementara: tulis info ke log (level ERROR supaya muncul di latestlog Amethyst). Tidak ada teks di layar. */
@@ -112,7 +116,13 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
                 GLFW.GLFW_KEY_J,
                 category
         ));
-        LOG.info("[ArmorPunchJump] v1.7.0 loaded, keys: G = instan, H = visual, J = armor-mace auto hit");
+        spearKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.armorpunchjump.spear",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_K,
+                category
+        ));
+        LOG.info("[ArmorPunchJump] v1.8.0 loaded, keys: G = instan, H = visual, J = armor-mace auto hit, K = slot kiri-spear-slot kiri");
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (releaseJumpNextTick) {
@@ -131,6 +141,9 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
             autoAttackTick(client);
             while (maceKey.wasPressed()) {
                 runMaceCombo(client);
+            }
+            while (spearKey.wasPressed()) {
+                runSpearQuick(client);
             }
             while (comboKey.wasPressed()) {
                 LOG.info("[ArmorPunchJump] key pressed");
@@ -389,6 +402,7 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
         if (slot != -1) {
             selectSlot(player, nh, slot);
             autoActive = true;
+            autoCooldown = 0; // pukulan pertama langsung, setelah itu jeda 1 detik
             autoAttackTick(client);
         } else {
             autoActive = false;
@@ -406,15 +420,52 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
             return;
         }
 
+        if (autoCooldown > 0) {
+            autoCooldown--;
+            if (autoCooldown > 0) return; // masih jeda, jangan spam
+        }
+
         Entity target = validTarget(c);
         if (target == null) return;
 
+        boolean hit;
         if ((Object) c instanceof MinecraftClientInvoker invoker) {
-            invoker.armorpunchjump$doAttack();
+            hit = invoker.armorpunchjump$doAttack();
         } else {
             c.interactionManager.attackEntity(p, target);
             p.swingHand(Hand.MAIN_HAND);
+            hit = true;
         }
+        if (hit) autoCooldown = AUTO_HIT_COOLDOWN_TICKS;
+    }
+
+    // ---------- Mode K: slot paling kiri -> spear punch -> slot paling kiri (semua dalam satu tick) ----------
+
+    private static void runSpearQuick(MinecraftClient client) {
+        ClientPlayerEntity player = client.player;
+        ClientPlayNetworkHandler nh = client.getNetworkHandler();
+        if (player == null || client.interactionManager == null || client.currentScreen != null) return;
+
+        // 1) pindah ke slot paling kiri
+        selectSlot(player, nh, 0);
+
+        // 2) cari spear di hotbar, pindah, punch
+        int spear = findHotbar(player, ArmorPunchJumpClient::isSpear);
+        if (spear != -1) {
+            selectSlot(player, nh, spear);
+            if ((Object) client instanceof MinecraftClientInvoker invoker) {
+                invoker.armorpunchjump$doAttack();
+            } else {
+                HitResult hit = client.crosshairTarget;
+                if (hit instanceof EntityHitResult entityHit) {
+                    client.interactionManager.attackEntity(player, entityHit.getEntity());
+                }
+                player.swingHand(Hand.MAIN_HAND);
+            }
+        }
+
+        // 3) balik ke slot paling kiri
+        selectSlot(player, nh, 0);
     }
 
     private static String yn(boolean b) {
