@@ -16,7 +16,7 @@ public abstract class HeldItemRendererMixin {
     @Shadow
     private float equipProgressMainHand;
     @Shadow
-    private float prevEquipProgressMainHand;
+    private float lastEquipProgressMainHand;
 
     /** Setelah game memperbarui item tangan tiap tick, timpa dengan item dari urutan visual (kalau aktif). */
     @Inject(method = "updateHeldItems", at = @At("TAIL"))
@@ -25,7 +25,7 @@ public abstract class HeldItemRendererMixin {
         if (show != null) {
             this.mainHand = show;
             this.equipProgressMainHand = 1.0F;
-            this.prevEquipProgressMainHand = 1.0F;
+            this.lastEquipProgressMainHand = 1.0F;
         }
     }
 }
