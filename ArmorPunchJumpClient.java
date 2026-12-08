@@ -86,6 +86,9 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
     /** Mode visual: jeda antar langkah dalam tick (20 tick = 1 detik). Naikkan kalau mau lebih lambat. */
     private static final int STEP_DELAY_TICKS = 2;
 
+    /** true = tangan pemain (first person) menampilkan item bergonta-ganti cepat setelah makro G jalan. Hanya tampilan. */
+    private static final boolean HAND_VISUAL = true;
+
     /**
      * false (default): armor dan spear dijalankan di tick yang sama seperti mode G, jadi spear langsung jab tanpa menunggu.
      * true: hotbar berhenti dulu di slot armor, tapi spear baru bisa jab ~1 detik kemudian
@@ -122,7 +125,7 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
                 GLFW.GLFW_KEY_K,
                 category
         ));
-        LOG.info("[ArmorPunchJump] v1.8.0 loaded, keys: G = instan, H = visual, J = armor-mace auto hit, K = slot kiri-spear-slot kiri");
+        LOG.info("[ArmorPunchJump] v1.9.0 loaded, keys: G = instan, H = visual, J = armor-mace auto hit, K = slot kiri-spear-slot kiri");
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (releaseJumpNextTick) {
@@ -207,10 +210,12 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
         boolean wasGliding = player.isGliding();
         boolean okArmor = false, okSpear = false, okElytra = false;
         String atk = "-";
+        java.util.ArrayList<ItemStack> handSeq = new java.util.ArrayList<>();
 
         // 1) Cari armor di hotbar lalu gunakan (elytra terlepas)
         int slot = findHotbar(player, ArmorPunchJumpClient::isChestArmor);
         if (slot != -1) {
+            handSeq.add(player.getInventory().getStack(slot).copy());
             selectSlot(player, nh, slot);
             im.interactItem(player, Hand.MAIN_HAND);
             okArmor = true;
@@ -222,6 +227,7 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
         // 2) Cari spear lalu attack (klik kiri bawaan game, tanpa cek mob)
         slot = findHotbar(player, ArmorPunchJumpClient::isSpear);
         if (slot != -1) {
+            handSeq.add(player.getInventory().getStack(slot).copy());
             selectSlot(player, nh, slot);
             dumpHotbar(player);
             debugAttack(client, "G");
@@ -232,6 +238,7 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
         // 3) Cari elytra di hotbar lalu gunakan
         slot = findHotbar(player, ArmorPunchJumpClient::isElytra);
         if (slot != -1) {
+            handSeq.add(player.getInventory().getStack(slot).copy());
             selectSlot(player, nh, slot);
             im.interactItem(player, Hand.MAIN_HAND);
             okElytra = true;
@@ -251,6 +258,11 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
             client.options.jumpKey.setPressed(true);
             releaseJumpNextTick = true;
             jump = "key";
+        }
+
+        // Tampilan saja: tangan menampilkan item armor -> spear -> elytra bergantian dengan cepat
+        if (HAND_VISUAL && !handSeq.isEmpty()) {
+            HandVisual.start(handSeq);
         }
 
         String msg = "Combo: armor=" + yn(okArmor) + " spear=" + yn(okSpear)
@@ -436,7 +448,8 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
             p.swingHand(Hand.MAIN_HAND);
             hit = true;
         }
-        if (hit) autoCooldown = AUTO_HIT_COOLDOWN_TICKS;
+        // dihitung setiap serangan dicoba: hasil doAttack() tidak bisa dipercaya untuk serangan ke entity
+        autoCooldown = AUTO_HIT_COOLDOWN_TICKS;
     }
 
     // ---------- Mode K: slot paling kiri -> spear punch -> slot paling kiri (semua dalam satu tick) ----------
