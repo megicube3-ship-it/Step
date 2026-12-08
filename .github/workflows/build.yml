@@ -12,9 +12,12 @@ jobs:
           mkdir -p src/main/java/id/armorpunchjump/mixin
           mkdir -p src/main/resources/assets/armorpunchjump/lang
           mv ArmorPunchJumpClient.java src/main/java/id/armorpunchjump/
+          mv HandVisual.java src/main/java/id/armorpunchjump/
+          mv HeldItemRendererMixin.java src/main/java/id/armorpunchjump/mixin/
           mv MinecraftClientInvoker.java src/main/java/id/armorpunchjump/mixin/
           mv fabric.mod.json src/main/resources/
           mv armorpunchjump.mixins.json src/main/resources/
+          mv armorpunchjump.visual.mixins.json src/main/resources/
           mv en_us.json src/main/resources/assets/armorpunchjump/lang/
 
       - uses: actions/setup-java@v4
