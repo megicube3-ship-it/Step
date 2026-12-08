@@ -125,7 +125,7 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
                 GLFW.GLFW_KEY_K,
                 category
         ));
-        LOG.info("[ArmorPunchJump] v1.9.0 loaded, keys: G = instan, H = visual, J = armor-mace auto hit, K = slot kiri-spear-slot kiri");
+        LOG.info("[ArmorPunchJump] v1.9.1 loaded, keys: G = instan, H = visual, J = armor-mace auto hit, K = slot kiri-spear-slot kiri");
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (releaseJumpNextTick) {
@@ -263,6 +263,7 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
         // Tampilan saja: tangan menampilkan item armor -> spear -> elytra bergantian dengan cepat
         if (HAND_VISUAL && !handSeq.isEmpty()) {
             HandVisual.start(handSeq);
+            LOG.error("[APJ-VISUAL] start item=" + handSeq.size() + " hookCalls=" + HandVisual.hookCalls);
         }
 
         String msg = "Combo: armor=" + yn(okArmor) + " spear=" + yn(okSpear)
