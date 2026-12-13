@@ -30,12 +30,10 @@ import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayDeque;
 
 public class ArmorPunchJumpClient implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("ArmorPunchJump");
     private static KeyBinding comboKey;
-    private static KeyBinding visualKey;
     private static KeyBinding maceKey;
 
     /** Jarak maksimal (blok) dari mata ke hitbox target supaya boleh dipukul. 3.0 = jangkauan serangan survival. */
@@ -83,20 +81,8 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
         if (DEBUG) dbg(tag + " held components: " + held.getComponents());
     }
 
-    /** Mode visual: jeda antar langkah dalam tick (20 tick = 1 detik). Naikkan kalau mau lebih lambat. */
-    private static final int STEP_DELAY_TICKS = 2;
-
     /** true = tangan pemain (first person) menampilkan item bergonta-ganti cepat setelah makro G jalan. Hanya tampilan. */
     private static final boolean HAND_VISUAL = true;
-
-    /**
-     * false (default): armor dan spear dijalankan di tick yang sama seperti mode G, jadi spear langsung jab tanpa menunggu.
-     * true: hotbar berhenti dulu di slot armor, tapi spear baru bisa jab ~1 detik kemudian
-     * (game me-reset cooldown spear setiap ganti slot antar tick).
-     */
-    private static final boolean H_SHOW_ARMOR_STEP = false;
-    private static final ArrayDeque<Runnable> steps = new ArrayDeque<>();
-    private static int stepCountdown = 0;
 
     @Override
     public void onInitializeClient() {
@@ -105,12 +91,6 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
                 "key.armorpunchjump.combo",
                 InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_G,
-                category
-        ));
-        visualKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.armorpunchjump.visual",
-                InputUtil.Type.KEYSYM,
-                GLFW.GLFW_KEY_H,
                 category
         ));
         maceKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
@@ -125,22 +105,14 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
                 GLFW.GLFW_KEY_K,
                 category
         ));
-        LOG.info("[ArmorPunchJump] v1.9.2 loaded, keys: G = instan, H = visual, J = armor-mace auto hit, K = slot kiri-spear-slot kiri");
+        LOG.info("[ArmorPunchJump] v1.10.0 loaded, keys: G = armor-spear-elytra-jump, J = armor-mace auto hit, K = slot kiri-spear-slot kiri");
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (releaseJumpNextTick) {
                 client.options.jumpKey.setPressed(false);
                 releaseJumpNextTick = false;
             }
-            if (!steps.isEmpty()) {
-                if (stepCountdown > 0) {
-                    stepCountdown--;
-                } else {
-                    Runnable next = steps.poll();
-                    stepCountdown = STEP_DELAY_TICKS;
-                    next.run();
-                }
-            }
+            gPendingTick(client);
             autoAttackTick(client);
             while (maceKey.wasPressed()) {
                 runMaceCombo(client);
@@ -150,11 +122,7 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
             }
             while (comboKey.wasPressed()) {
                 LOG.info("[ArmorPunchJump] key pressed");
-                runCombo(client);
-            }
-            while (visualKey.wasPressed()) {
-                LOG.info("[ArmorPunchJump] visual key pressed");
-                startVisual(client);
+                requestCombo(client);
             }
         });
     }
@@ -195,6 +163,64 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
     /** Kirim perintah "start gliding" ke server (di server ini berfungsi sebagai toggle kalau sudah gliding). */
     private static void sendStartGliding(ClientPlayerEntity p, ClientPlayNetworkHandler nh) {
         if (nh != null) nh.sendPacket(new ClientCommandC2SPacket(p, ClientCommandC2SPacket.Mode.START_FALL_FLYING));
+    }
+
+    // ---------- Makro G: instan kalau bar serangan penuh, kalau belum dipulihkan secepat mungkin ----------
+
+    /** Maksimal menunggu bar serangan pulih (tick) sebelum makro dijalankan paksa. */
+    private static final int G_WAIT_MAX_TICKS = 60;
+    private static boolean gPending = false;
+    private static int gPendingTicks = 0;
+
+    /** Item dengan atribut attack speed lambat (senjata/alat). Item lain (elytra, makanan, blok, tangan kosong) = cepat. */
+    private static boolean isSlowItem(ItemStack s) {
+        if (s.isEmpty()) return false;
+        String n = path(s);
+        return n.endsWith("_sword") || n.endsWith("_axe") || n.endsWith("_pickaxe") || n.endsWith("_shovel")
+                || n.endsWith("_hoe") || n.endsWith("_spear") || n.equals("mace") || n.equals("trident");
+    }
+
+    /** Slot hotbar untuk "parkir" supaya bar serangan terisi paling cepat (slot kosong dulu, lalu item non-senjata). */
+    private static int findFastSlot(ClientPlayerEntity p) {
+        for (int i = 0; i < 9; i++) {
+            if (p.getInventory().getStack(i).isEmpty()) return i;
+        }
+        return findHotbar(p, s -> !isSlowItem(s));
+    }
+
+    /**
+     * Spear hanya bisa jab kalau bar serangan penuh. Bar itu di-reset setiap ganti slot dan pulihnya
+     * mengikuti attack speed item yang dipegang. Kalau bar sudah penuh: jalan instan seperti biasa.
+     * Kalau belum: pindah ke item cepat (bar pulih ~5 tick), lalu makro jalan otomatis begitu bar penuh.
+     */
+    private static void requestCombo(MinecraftClient c) {
+        ClientPlayerEntity p = c.player;
+        if (p == null || c.interactionManager == null || c.currentScreen != null) return;
+        if (gPending) return;
+        if (p.getAttackCooldownProgress(0f) >= 1.0f) {
+            runCombo(c);
+            return;
+        }
+        gPending = true;
+        gPendingTicks = 0;
+        if (isSlowItem(p.getMainHandStack())) {
+            int fast = findFastSlot(p);
+            if (fast != -1) selectSlot(p, c.getNetworkHandler(), fast);
+        }
+    }
+
+    private static void gPendingTick(MinecraftClient c) {
+        if (!gPending) return;
+        ClientPlayerEntity p = c.player;
+        if (p == null || c.interactionManager == null || c.currentScreen != null) {
+            gPending = false;
+            return;
+        }
+        gPendingTicks++;
+        if (p.getAttackCooldownProgress(0f) >= 1.0f || gPendingTicks >= G_WAIT_MAX_TICKS) {
+            gPending = false;
+            runCombo(c);
+        }
     }
 
     private static void runCombo(MinecraftClient client) {
@@ -270,111 +296,6 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
                 + " atk=" + atk + " elytra=" + yn(okElytra)
                 + " fly=" + yn(wasGliding) + " end=" + jump;
         LOG.info("[ArmorPunchJump] " + msg);
-    }
-
-    // ---------- Mode visual: tiap langkah jalan di tick berbeda supaya hotbar & tangan kelihatan ----------
-
-    private static void startVisual(MinecraftClient client) {
-        if (client.player == null || client.interactionManager == null || client.currentScreen != null) return;
-        if (!steps.isEmpty()) return; // makro visual masih berjalan
-        if (H_SHOW_ARMOR_STEP) {
-            steps.add(() -> visualArmor(client));
-            steps.add(() -> visualSpear(client));
-        } else {
-            steps.add(() -> visualArmorThenSpear(client));
-        }
-        steps.add(() -> visualElytra(client));
-        steps.add(() -> visualJump(client));
-        stepCountdown = 0;
-    }
-
-    private static boolean visualReady(MinecraftClient c) {
-        if (c.player == null || c.interactionManager == null || c.currentScreen != null) {
-            steps.clear();
-            return false;
-        }
-        return true;
-    }
-
-    /** Armor lalu spear dalam satu tick (sama seperti mode G) supaya cooldown spear belum ter-reset. */
-    private static void visualArmorThenSpear(MinecraftClient c) {
-        if (!visualReady(c)) return;
-        ClientPlayerEntity p = c.player;
-        boolean wasGliding = p.isGliding();
-        int slot = findHotbar(p, ArmorPunchJumpClient::isChestArmor);
-        if (slot != -1) {
-            selectSlot(p, c.getNetworkHandler(), slot);
-            c.interactionManager.interactItem(p, Hand.MAIN_HAND);
-            // sedang terbang: matikan gliding di server sekarang juga (sama seperti mode G)
-            if (wasGliding) sendStartGliding(p, c.getNetworkHandler());
-        }
-        visualSpear(c);
-    }
-
-    private static void visualArmor(MinecraftClient c) {
-        if (!visualReady(c)) return;
-        ClientPlayerEntity p = c.player;
-        int slot = findHotbar(p, ArmorPunchJumpClient::isChestArmor);
-        if (slot == -1) return;
-        selectSlot(p, c.getNetworkHandler(), slot);
-        c.interactionManager.interactItem(p, Hand.MAIN_HAND);
-    }
-
-    /** Batas tunggu cooldown spear di mode visual (tick). Cooldown spear sekitar 23 tick. */
-    private static final int SPEAR_WAIT_MAX_TICKS = 60;
-    private static int spearWaitTicks = 0;
-
-    /**
-     * Spear baru boleh jab kalau cooldown serangannya penuh, dan cooldown itu di-reset setiap ganti slot hotbar.
-     * Makro instan (G) lolos karena semua terjadi sebelum game sempat me-reset cooldown.
-     * Di mode visual kita pilih spear, lalu jab begitu cooldown penuh (langsung kalau sudah penuh).
-     */
-    private static void visualSpear(MinecraftClient c) {
-        if (!visualReady(c)) return;
-        ClientPlayerEntity p = c.player;
-        int slot = findHotbar(p, ArmorPunchJumpClient::isSpear);
-        if (slot == -1) return;
-        selectSlot(p, c.getNetworkHandler(), slot);
-        if (p.getAttackCooldownProgress(0f) >= 1.0f) {
-            debugAttack(c, "H");
-        } else {
-            spearWaitTicks = 0;
-            steps.addFirst(() -> visualSpearWait(c));
-            stepCountdown = 0;
-        }
-    }
-
-    private static void visualSpearWait(MinecraftClient c) {
-        if (!visualReady(c)) return;
-        ClientPlayerEntity p = c.player;
-        if (p.getAttackCooldownProgress(0f) >= 1.0f || spearWaitTicks >= SPEAR_WAIT_MAX_TICKS) {
-            debugAttack(c, "H");
-        } else {
-            spearWaitTicks++;
-            steps.addFirst(() -> visualSpearWait(c));
-            stepCountdown = 0;
-        }
-    }
-
-    private static void visualElytra(MinecraftClient c) {
-        if (!visualReady(c)) return;
-        ClientPlayerEntity p = c.player;
-        int slot = findHotbar(p, ArmorPunchJumpClient::isElytra);
-        if (slot == -1) return;
-        selectSlot(p, c.getNetworkHandler(), slot);
-        c.interactionManager.interactItem(p, Hand.MAIN_HAND);
-    }
-
-    private static void visualJump(MinecraftClient c) {
-        if (!visualReady(c)) return;
-        ClientPlayerEntity p = c.player;
-        if (p.isOnGround()) {
-            p.jump();
-        } else {
-            // di udara: tekan jump 1 tick supaya elytra mulai glide lewat jalur bawaan game
-            c.options.jumpKey.setPressed(true);
-            releaseJumpNextTick = true;
-        }
     }
 
     // ---------- Mode mace (J): armor -> mace -> pukul otomatis kalau ada target dalam jangkauan ----------
