@@ -105,14 +105,13 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
                 GLFW.GLFW_KEY_K,
                 category
         ));
-        LOG.info("[ArmorPunchJump] v1.10.0 loaded, keys: G = armor-spear-elytra-jump, J = armor-mace auto hit, K = slot kiri-spear-slot kiri");
+        LOG.info("[ArmorPunchJump] v1.10.1 loaded, keys: G = armor-spear-elytra-jump, J = armor-mace auto hit, K = slot kiri-spear-slot kiri");
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (releaseJumpNextTick) {
                 client.options.jumpKey.setPressed(false);
                 releaseJumpNextTick = false;
             }
-            gPendingTick(client);
             autoAttackTick(client);
             while (maceKey.wasPressed()) {
                 runMaceCombo(client);
@@ -122,7 +121,7 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
             }
             while (comboKey.wasPressed()) {
                 LOG.info("[ArmorPunchJump] key pressed");
-                requestCombo(client);
+                runCombo(client);
             }
         });
     }
@@ -163,64 +162,6 @@ public class ArmorPunchJumpClient implements ClientModInitializer {
     /** Kirim perintah "start gliding" ke server (di server ini berfungsi sebagai toggle kalau sudah gliding). */
     private static void sendStartGliding(ClientPlayerEntity p, ClientPlayNetworkHandler nh) {
         if (nh != null) nh.sendPacket(new ClientCommandC2SPacket(p, ClientCommandC2SPacket.Mode.START_FALL_FLYING));
-    }
-
-    // ---------- Makro G: instan kalau bar serangan penuh, kalau belum dipulihkan secepat mungkin ----------
-
-    /** Maksimal menunggu bar serangan pulih (tick) sebelum makro dijalankan paksa. */
-    private static final int G_WAIT_MAX_TICKS = 60;
-    private static boolean gPending = false;
-    private static int gPendingTicks = 0;
-
-    /** Item dengan atribut attack speed lambat (senjata/alat). Item lain (elytra, makanan, blok, tangan kosong) = cepat. */
-    private static boolean isSlowItem(ItemStack s) {
-        if (s.isEmpty()) return false;
-        String n = path(s);
-        return n.endsWith("_sword") || n.endsWith("_axe") || n.endsWith("_pickaxe") || n.endsWith("_shovel")
-                || n.endsWith("_hoe") || n.endsWith("_spear") || n.equals("mace") || n.equals("trident");
-    }
-
-    /** Slot hotbar untuk "parkir" supaya bar serangan terisi paling cepat (slot kosong dulu, lalu item non-senjata). */
-    private static int findFastSlot(ClientPlayerEntity p) {
-        for (int i = 0; i < 9; i++) {
-            if (p.getInventory().getStack(i).isEmpty()) return i;
-        }
-        return findHotbar(p, s -> !isSlowItem(s));
-    }
-
-    /**
-     * Spear hanya bisa jab kalau bar serangan penuh. Bar itu di-reset setiap ganti slot dan pulihnya
-     * mengikuti attack speed item yang dipegang. Kalau bar sudah penuh: jalan instan seperti biasa.
-     * Kalau belum: pindah ke item cepat (bar pulih ~5 tick), lalu makro jalan otomatis begitu bar penuh.
-     */
-    private static void requestCombo(MinecraftClient c) {
-        ClientPlayerEntity p = c.player;
-        if (p == null || c.interactionManager == null || c.currentScreen != null) return;
-        if (gPending) return;
-        if (p.getAttackCooldownProgress(0f) >= 1.0f) {
-            runCombo(c);
-            return;
-        }
-        gPending = true;
-        gPendingTicks = 0;
-        if (isSlowItem(p.getMainHandStack())) {
-            int fast = findFastSlot(p);
-            if (fast != -1) selectSlot(p, c.getNetworkHandler(), fast);
-        }
-    }
-
-    private static void gPendingTick(MinecraftClient c) {
-        if (!gPending) return;
-        ClientPlayerEntity p = c.player;
-        if (p == null || c.interactionManager == null || c.currentScreen != null) {
-            gPending = false;
-            return;
-        }
-        gPendingTicks++;
-        if (p.getAttackCooldownProgress(0f) >= 1.0f || gPendingTicks >= G_WAIT_MAX_TICKS) {
-            gPending = false;
-            runCombo(c);
-        }
     }
 
     private static void runCombo(MinecraftClient client) {
